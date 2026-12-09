@@ -25,9 +25,13 @@ GREEN, MINT, MUTED, WHITE = "#5eff88", "#98feb8", "#82988b", "#ffffff"
 RED = "#ff0015"
 LEVELS = [PANEL, "#154d32", "#1f7447", "#2a9b5c", GREEN]
 EMPTY_TONES = [PANEL, "#133033", "#15382f", "#173f36"]
-PAC_DT, PAC_PAUSE = 0.12, 2.5  # seconds per cell step, pause before replay
+PAC_DT, PAC_PAUSE = 0.15, 2.5  # seconds per cell step (speed = 1 / PAC_DT), pause before replay
 GHOST_COLORS = ["#ff0015", "#ff8fd0", "#35e0ff", "#ffa338"]  # red, pink, cyan, orange
-GHOST_LAGS = [5, 10, 15, 20]  # cells behind Pac-Man
+FRIGHT_BLUE = "#2f6bff"
+FRIGHT_SECONDS, FLASH_SECONDS = 6.0, 1.5  # power-pellet time, white flashing at the end
+GHOST_RELEASE = [0, 12, 30, 48]  # ticks before each ghost leaves its corner
+RESPAWN_TICKS = 40  # eaten ghost is gone this long
+MAX_TICKS = 1500  # safety cap for the simulation
 LANG_COLORS =[GREEN, "#2a9b5c", "#1f7447", "#154d32", "#283c40"]
 MONO = "Consolas, 'SF Mono', 'JetBrains Mono', Menlo, 'DejaVu Sans Mono', monospace"
 CELL, GAP = 12, 3
@@ -132,40 +136,137 @@ def frame(h: int, body: str, title: str, css: str = "") -> str:
     )
 
 
-def pac_route(lit: list, ncols: int, rnd: random.Random) -> tuple[list, dict]:
-    """Random Pac-Man route: visit pellets in a loosely nearest-first order, via random waypoints (axis-aligned runs)."""
-    def run(a, b, horizontal_first):
-        (c, r), pts = a, []
-        legs = [("h", b[0]), ("v", b[1])] if horizontal_first else [("v", b[1]), ("h", b[0])]
-        for axis, goal in legs:
-            if axis == "h":
-                while c != goal:
-                    c += 1 if goal > c else -1
-                    pts.append((c, r))
-            else:
-                while r != goal:
-                    r += 1 if goal > r else -1
-                    pts.append((c, r))
-        return pts
+def pac_simulate(lit: list, power: set, ncols: int, rnd: random.Random) -> dict:
+    """Pre-play the whole game tick by tick (1 tick = one cell step).
 
-    path, pending, eaten = [(0, 3)], set(lit), {}
-    while pending:
-        cur = path[-1]
-        ranked = sorted(pending, key=lambda f: abs(f[0] - cur[0]) + abs(f[1] - cur[1]))
-        target = rnd.choice(ranked[:4])
-        wp = (min(max(rnd.randint(min(cur[0], target[0]) - 3, max(cur[0], target[0]) + 3), 0), ncols - 1), rnd.randint(0, 6))
-        leg = run(cur, wp, rnd.random() < 0.5) + run(wp, target, rnd.random() < 0.5)
-        for cell in leg:
-            path.append(cell)
-            if cell in pending:
-                pending.discard(cell)
-                eaten[cell] = len(path) - 1
-        # a pellet may sit on the way; stop early once the chosen target was eaten so routes stay varied
-    return path, eaten
+    Pac-Man hunts pellets and runs from the ghosts; they can never share a cell, so there is no crossing.
+    Eating a power pellet makes every ghost frightened for FRIGHT_SECONDS: Pac-Man hunts them, then the game goes back to normal.
+    """
+    near = lambda a, b: abs(a[0] - b[0]) + abs(a[1] - b[1])
+    inside = lambda c, r: 0 <= c < ncols and 0 <= r <= 6
+    steps4 = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+    fright_ticks = max(1, round(FRIGHT_SECONDS / PAC_DT))
+    flash_ticks = max(1, round(FLASH_SECONDS / PAC_DT))
+    spawns = [(ncols - 1, 0), (ncols - 1, 6), (ncols // 2, 6), (ncols // 2, 0)]
+    ghosts = [{"pos": spawns[i], "spawn": spawns[i], "state": "normal", "release": GHOST_RELEASE[i], "back": 0} for i in range(4)]
+    pac, heading, prev = (0, 3), (1, 0), None
+    pending, eaten = set(lit), {}
+    fright_left = 0
+    hist_pac = [pac]
+    hist_ghost = [[g["pos"] for g in ghosts]]
+    hist_state = [["normal"] * 4]
+    hist_fright = [False]
+    t = 0
+
+    def dangerous(g):
+        return g["state"] == "normal" or (g["state"] == "fright" and fright_left <= 5)
+
+    while pending and t < MAX_TICKS:
+        t += 1
+        # --- pac-man moves
+        danger = [g for g in ghosts if dangerous(g)]
+        scared = [g for g in ghosts if g["state"] == "fright" and fright_left > 5]
+        if scared:
+            target = min((g["pos"] for g in scared), key=lambda p: near(p, pac))
+        else:
+            powers = [p for p in pending if p in power]
+            threat = any(near(g["pos"], pac) <= 7 for g in danger)
+            pool = powers if (powers and threat) else pending
+            target = min(pool, key=lambda p: (near(p, pac), p))
+        options = []
+        for dc, dr in steps4:
+            n = (pac[0] + dc, pac[1] + dr)
+            if not inside(*n) or any(g["pos"] == n for g in danger):
+                continue
+            gap = min((near(n, g["pos"]) for g in danger), default=99)
+            options.append((n, gap))
+        safe = [o for o in options if o[1] >= 2]
+        if safe:
+            def score(o):
+                n, gap = o
+                pen = sum((6 - near(n, g["pos"])) * 2.5 for g in danger if near(n, g["pos"]) <= 5)
+                return -near(n, target) - pen - (0.6 if n == prev else 0) + rnd.random() * 0.2
+            best = max(safe, key=score)[0]
+        elif options:
+            best = max(options, key=lambda o: o[1])[0]  # cornered: step to the cell furthest from the ghosts
+        else:
+            best = pac
+        if best != pac:
+            heading, prev, pac = (best[0] - pac[0], best[1] - pac[1]), pac, best
+        # --- eat pellet / power pellet / frightened ghost
+        if pac in pending:
+            pending.discard(pac)
+            eaten[pac] = t
+            if pac in power:
+                fright_left = fright_ticks
+                for g in ghosts:
+                    if g["state"] == "normal":
+                        g["state"] = "fright"
+        for g in ghosts:
+            if g["state"] == "fright" and g["pos"] == pac:
+                g["state"], g["back"], g["pos"] = "eaten", t + RESPAWN_TICKS, g["spawn"]
+        # --- ghosts move (slower than Pac-Man, frightened ones slower still)
+        red = ghosts[0]["pos"]
+        for i, g in enumerate(ghosts):
+            if g["state"] == "eaten":
+                if t >= g["back"] and near(g["pos"], pac) >= 3:
+                    g["state"] = "normal" if fright_left == 0 else "fright"
+                continue
+            if t < g["release"]:
+                continue
+            if g["state"] == "fright":
+                if t % 2:
+                    continue
+            elif t % 4 == 0:
+                continue
+            if g["state"] == "fright":
+                goal, sign = pac, -1
+            else:
+                sign = 1
+                if i == 0:
+                    goal = pac
+                elif i == 1:
+                    goal = (min(max(pac[0] + 4 * heading[0], 0), ncols - 1), min(max(pac[1] + 4 * heading[1], 0), 6))
+                elif i == 2:
+                    goal = (min(max(2 * pac[0] - red[0], 0), ncols - 1), min(max(2 * pac[1] - red[1], 0), 6))
+                else:
+                    goal = pac if near(g["pos"], pac) > 8 else (0, 6)
+            cand = []
+            for dc, dr in steps4:
+                n = (g["pos"][0] + dc, g["pos"][1] + dr)
+                if inside(*n) and (n != pac or g["state"] == "fright"):
+                    cand.append(n)
+            free = [n for n in cand if not any(o is not g and o["pos"] == n for o in ghosts)]
+            cand = free or cand
+            if cand:
+                crowd = lambda n: 0 if g["state"] != "normal" else 2.0 * sum(1 for o in ghosts if o is not g and o["state"] == "normal" and near(n, o["pos"]) <= 2)
+                g["pos"] = min(cand, key=lambda n: (sign * near(n, goal) + crowd(n), rnd.random()))  # normal ghosts spread out so they come from different sides
+            if g["state"] == "fright" and g["pos"] == pac:
+                g["state"], g["back"], g["pos"] = "eaten", t + RESPAWN_TICKS, g["spawn"]
+        # --- power mode countdown
+        if fright_left:
+            fright_left -= 1
+            if fright_left == 0:
+                for g in ghosts:
+                    if g["state"] == "fright":
+                        g["state"] = "normal"
+        hist_pac.append(pac)
+        hist_ghost.append([g["pos"] for g in ghosts])
+        label = []
+        for g in ghosts:
+            if g["state"] == "fright":
+                label.append("white" if fright_left <= flash_ticks and fright_left % 2 == 0 else "fright")
+            else:
+                label.append("hidden" if g["state"] == "eaten" else "normal")
+        hist_state.append(label)
+        hist_fright.append(fright_left > 0)
+    for cell in pending:  # safety net: never leave a pellet on screen forever
+        eaten[cell] = t
+    return {"pac": hist_pac, "ghost": hist_ghost, "state": hist_state, "fright": hist_fright, "eaten": eaten, "ticks": t}
 
 
 def pac_game(weeks: list, peak: int, gx: int, top: int) -> tuple[str, str]:
-    """Pac-Man wanders random routes eating every real commit day (pellet); four coloured ghosts follow his trail."""
+    """Pac-Man game: he eats every real commit day while four ghosts chase him; power pellets turn the tables."""
     cells = {}
     for wi, wk in enumerate(weeks):
         for d in wk["contributionDays"]:
@@ -174,30 +275,59 @@ def pac_game(weeks: list, peak: int, gx: int, top: int) -> tuple[str, str]:
     total = sum(n for n, _ in cells.values())
     px = lambda c, r: (gx + c * (CELL + GAP) + CELL / 2, top + r * (CELL + GAP) + CELL / 2)
     lit_all = sorted((c, r) for (c, r), (n, _) in cells.items() if n > 0)
-    path, eaten = pac_route(lit_all, ncols, random.Random(11))
-    steps = len(path) - 1
-    end_s = steps * PAC_DT
+    mid = [cr for cr in lit_all if cr[0] >= ncols // 4] or lit_all  # keep power pellets away from the start corner
+    power_cells = set(sorted(mid, key=lambda cr: (-cells[cr][0], cr))[:3])  # the three busiest days
+    sim = pac_simulate(lit_all, power_cells, ncols, random.Random(11))
+    E = sim["ticks"]
+    end_s = E * PAC_DT
     T = end_s + PAC_PAUSE
     pct = lambda sec: 100 * sec / T
+    eaten = sim["eaten"]
     css = []
 
-    # keyframes only at corners; the rotation steps (almost instantly) to face the new direction
-    face = {(1, 0): 0, (0, 1): 90, (-1, 0): 180, (0, -1): 270}
-    dirs = [(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1]) for i in range(steps)]
-    stops = [(0.0, *px(*path[0]), face[dirs[0]] if dirs else 0)]
-    for i in range(1, steps):
-        if dirs[i] != dirs[i - 1]:
-            t = i * PAC_DT
-            stops.append((t, *px(*path[i]), face[dirs[i - 1]]))
-            stops.append((t + 0.002, *px(*path[i]), face[dirs[i]]))
-    stops.append((end_s, *px(*path[-1]), face[dirs[-1]] if dirs else 0))
-    stops.append((T - 0.02, *px(*path[-1]), face[dirs[-1]] if dirs else 0))
-    stops.append((T, *px(*path[0]), face[dirs[0]] if dirs else 0))
-    pac_frames = "".join(f"{pct(t):.4f}%{{transform:translate({x:.1f}px,{y:.1f}px) rotate({rot}deg)}}" for t, x, y, rot in stops)
-    ghost_frames = "".join(f"{pct(t):.4f}%{{transform:translate({x:.1f}px,{y:.1f}px)}}" for t, x, y, _ in stops)
+    def track(positions, rotate):
+        """Keyframes for one sprite: a stop wherever its per-tick movement changes (corners, starts, stops)."""
+        face = {(1, 0): 0, (0, 1): 90, (-1, 0): 180, (0, -1): 270}
+        deltas = [(positions[i + 1][0] - positions[i][0], positions[i + 1][1] - positions[i][1]) for i in range(len(positions) - 1)]
+        rots, cur = [], 0
+        for d in deltas:
+            cur = face.get(d, cur)
+            rots.append(cur)
+        stops = []
+        for i in range(len(positions)):
+            nxt = deltas[i] if i < len(deltas) else None
+            before = deltas[i - 1] if i > 0 else None
+            if i > 0 and abs(deltas[i - 1][0]) + abs(deltas[i - 1][1]) != 1:  # respawn jump: stay put, then hop at the very end of the tick
+                stops.append((i * PAC_DT - 0.002, *px(*positions[i - 1]), rots[i - 1]))
+            if i == 0 or i == len(positions) - 1 or nxt != before:
+                x, y = px(*positions[i])
+                r_before = rots[i - 1] if i > 0 else (rots[0] if rots else 0)
+                r_after = rots[i] if i < len(rots) else r_before
+                stops.append((i * PAC_DT, x, y, r_before))
+                if r_after != r_before:
+                    stops.append((i * PAC_DT + 0.002, x, y, r_after))
+        x0, y0 = px(*positions[-1])
+        stops.append((T - 0.02, x0, y0, stops[-1][3]))
+        sx, sy_ = px(*positions[0])
+        stops.append((T, sx, sy_, rots[0] if rots else 0))
+        if rotate:
+            return "".join(f"{pct(t):.4f}%{{transform:translate({x:.1f}px,{y:.1f}px) rotate({r}deg)}}" for t, x, y, r in stops)
+        return "".join(f"{pct(t):.4f}%{{transform:translate({x:.1f}px,{y:.1f}px)}}" for t, x, y, r in stops)
+
+    def steps_kf(name, values):
+        """Opacity step function from one 0/1 value per tick; hidden again after the game ends."""
+        out_, last = [f"0%{{opacity:{values[0]}}}"], values[0]
+        for i in range(1, len(values)):
+            if values[i] != last:
+                p = pct(i * PAC_DT)
+                out_.append(f"{p:.3f}%{{opacity:{last}}}{p + 0.003:.3f}%{{opacity:{values[i]}}}")
+                last = values[i]
+        p = pct(end_s + 0.3)
+        out_.append(f"{p:.3f}%{{opacity:{last}}}{pct(end_s + 0.8):.3f}%,100%{{opacity:0}}")
+        css.append(f"@keyframes {name}{{{''.join(out_)}}}")
+
     css += [
-        f"@keyframes pac{{{pac_frames}}}",
-        f"@keyframes ghost{{{ghost_frames}}}",
+        f"@keyframes pac{{{track(sim['pac'], True)}}}",
         f"@keyframes pshow{{0%,{pct(end_s + 0.3):.3f}%{{opacity:1}}{pct(end_s + 0.8):.3f}%,100%{{opacity:0}}}}",
         "@keyframes chomp{0%{transform:scaleY(.12)}100%{transform:scaleY(1)}}",
         ".mouth{transform-origin:0 0;animation:chomp .22s ease-in-out infinite alternate}",
@@ -213,26 +343,30 @@ def pac_game(weeks: list, peak: int, gx: int, top: int) -> tuple[str, str]:
         out.append(f'<rect x="{x - CELL / 2 + 3}" y="{y - CELL / 2 + 3}" width="{CELL - 6}" height="{CELL - 6}" rx="1.5" fill="{GREEN}" fill-opacity=".06"/>')
     # pellets: one per real commit day, each vanishes the moment Pac-Man reaches it
     lit = sorted(eaten, key=lambda cr: eaten[cr])
-    power_cells = set(sorted(lit, key=lambda cr: (-cells[cr][0], eaten[cr]))[:3])  # the three busiest days
     for i, (c, r) in enumerate(lit):
         n = cells[(c, r)][0]
         x, y = px(c, r)
-        power = (c, r) in power_cells
+        is_power = (c, r) in power_cells
         p = pct(eaten[(c, r)] * PAC_DT)
         css.append(f"@keyframes e{i}{{0%,{p:.3f}%{{opacity:1;transform:scale(1)}}{min(p + 0.5, 99.9):.3f}%,100%{{opacity:0;transform:scale(1.9)}}}}")
-        radius = 5.2 if power else 2.4 + 0.65 * level(n, peak)
+        radius = 5.2 if is_power else 2.4 + 0.65 * level(n, peak)
         out.append(
             f'<g style="animation:e{i} {T:.1f}s linear infinite;transform-box:fill-box;transform-origin:center">'
-            f'<circle class="{"pwr" if power else ""}" cx="{x}" cy="{y}" r="{radius}" fill="{WHITE if power else MINT}" fill-opacity="{1 if power else .9}"/></g>'
+            f'<circle class="{"pwr" if is_power else ""}" cx="{x}" cy="{y}" r="{radius}" fill="{WHITE if is_power else MINT}" fill-opacity="{1 if is_power else .9}"/></g>'
         )
-    # four ghosts trail the same route at different distances
-    ghost_body = ('<path d="M-6.5 6.5 L-6.5 -1 A6.5 6.5 0 0 1 6.5 -1 L6.5 6.5 L3.5 4 L0 6.5 L-3.5 4 Z" fill="{color}"/>'
-                  f'<circle cx="-2.4" cy="-1.2" r="1.7" fill="{WHITE}"/><circle cx="2.4" cy="-1.2" r="1.7" fill="{WHITE}"/>'
-                  f'<circle cx="-2" cy="-1.2" r=".8" fill="{BG}"/><circle cx="2.8" cy="-1.2" r=".8" fill="{BG}"/>')
-    for color, lag_cells in zip(GHOST_COLORS, GHOST_LAGS):
-        lag = lag_cells * PAC_DT
-        # negative delay: already mid-loop at t=0, so every loop looks the same (they finish the last cells, then respawn behind Pac-Man)
-        out.append(f'<g style="animation:ghost {T:.1f}s linear infinite;animation-delay:{-(T - lag):.2f}s">' + ghost_body.replace("{color}", color) + "</g>")
+    # ghosts: normal colour, frightened blue, flashing white (end of power mode); hidden while eaten
+    body = '<path d="M-6.5 6.5 L-6.5 -1 A6.5 6.5 0 0 1 6.5 -1 L6.5 6.5 L3.5 4 L0 6.5 L-3.5 4 Z" fill="{fill}"/>'
+    eyes = (f'<circle cx="-2.4" cy="-1.2" r="1.7" fill="{WHITE}"/><circle cx="2.4" cy="-1.2" r="1.7" fill="{WHITE}"/>'
+            f'<circle cx="-2" cy="-1.2" r=".8" fill="{BG}"/><circle cx="2.8" cy="-1.2" r=".8" fill="{BG}"/>')
+    scared_eyes = f'<circle cx="-2.2" cy="-1.5" r="1.2" fill="{WHITE}"/><circle cx="2.2" cy="-1.5" r="1.2" fill="{WHITE}"/>'
+    for gi, color in enumerate(GHOST_COLORS):
+        css.append(f"@keyframes g{gi}{{{track([h[gi] for h in sim['ghost']], False)}}}")
+        layers = []
+        for label, fill, face_ in (("normal", color, eyes), ("fright", FRIGHT_BLUE, scared_eyes), ("white", WHITE, f'<circle cx="-2.2" cy="-1.5" r="1.2" fill="{RED}"/><circle cx="2.2" cy="-1.5" r="1.2" fill="{RED}"/>')):
+            name = f"o{gi}{label[0]}"
+            steps_kf(name, [1 if st[gi] == label else 0 for st in sim["state"]])
+            layers.append(f'<g style="animation:{name} {T:.1f}s linear infinite">{body.replace("{fill}", fill)}{face_}</g>')
+        out.append(f'<g style="animation:g{gi} {T:.1f}s linear infinite">{"".join(layers)}</g>')
     out.append(
         f'<clipPath id="pacclip"><circle r="6.8"/></clipPath>'
         f'<g style="animation:pac {T:.1f}s linear infinite,pshow {T:.1f}s linear infinite">'
@@ -260,12 +394,16 @@ def pac_game(weeks: list, peak: int, gx: int, top: int) -> tuple[str, str]:
             anim = f"animation:n{i} {T:.1f}s linear infinite"
         base = "" if last else "opacity:0;"
         out.append(f'<g style="{base}{anim}">' + text(f"COMMITS EATEN {val:,} / {total:,}", W - PAD, top - 36, WHITE, 10, "end", 1.4, True) + "</g>")
+    # status line: chomping / power mode / board cleared
     sy = top + 7 * (CELL + GAP) + 58
+    fr = sim["fright"]
+    steps_kf("sp", [1 if f else 0 for f in fr])
+    steps_kf("sn", [0 if f else 1 for f in fr])
     cut = pct(end_s)
-    css.append(f"@keyframes st1{{0%,{cut - 0.1:.2f}%{{opacity:1}}{cut:.2f}%,100%{{opacity:0}}}}")
-    css.append(f"@keyframes st2{{0%,{cut - 0.1:.2f}%{{opacity:0}}{cut:.2f}%,100%{{opacity:1}}}}")
-    out.append(f'<g style="opacity:0;animation:st1 {T:.1f}s linear infinite">' + text("STATUS: CHOMPING...", PAD, sy, GREEN, 9, ls=1.4) + "</g>")
-    out.append(f'<g style="animation:st2 {T:.1f}s linear infinite">' + text("STATUS: BOARD CLEARED", PAD, sy, MINT, 9, ls=1.4) + "</g>")
+    css.append(f"@keyframes sd{{0%,{cut - 0.1:.2f}%{{opacity:0}}{cut:.2f}%,100%{{opacity:1}}}}")
+    out.append(f'<g style="opacity:0;animation:sn {T:.1f}s linear infinite">' + text("STATUS: CHOMPING...", PAD, sy, GREEN, 9, ls=1.4) + "</g>")
+    out.append(f'<g style="opacity:0;animation:sp {T:.1f}s linear infinite">' + text("STATUS: POWER MODE - HUNTING GHOSTS", PAD, sy, WHITE, 9, ls=1.4, bold=True) + "</g>")
+    out.append(f'<g style="animation:sd {T:.1f}s linear infinite">' + text("STATUS: BOARD CLEARED", PAD, sy, MINT, 9, ls=1.4) + "</g>")
     return "".join(out), "".join(css)
 
 
