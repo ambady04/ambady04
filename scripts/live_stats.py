@@ -21,7 +21,7 @@ BG, LINE, PANEL = "#0b191b", "#283c40", "#112529"
 GREEN, MINT, MUTED, WHITE = "#5eff88", "#98feb8", "#82988b", "#ffffff"
 LEVELS = [PANEL, "#154d32", "#1f7447", "#2a9b5c", GREEN]
 EMPTY_TONES = [PANEL, "#133033", "#15382f", "#173f36"]
-SNAKE_LEN, SNAKE_DT, BONUS_PELLETS = 8, 0.1, 55
+SNAKE_LEN, SNAKE_DT, BONUS_PELLETS = 8, 0.2, 55  # SNAKE_DT = seconds per cell step
 LANG_COLORS =[GREEN, "#2a9b5c", "#1f7447", "#154d32", "#283c40"]
 MONO = "Consolas, 'SF Mono', 'JetBrains Mono', Menlo, 'DejaVu Sans Mono', monospace"
 CELL, GAP = 12, 3
