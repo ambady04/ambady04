@@ -25,11 +25,11 @@ GREEN, MINT, MUTED, WHITE = "#5eff88", "#98feb8", "#82988b", "#ffffff"
 RED = "#ff0015"
 LEVELS = [PANEL, "#154d32", "#1f7447", "#2a9b5c", GREEN]
 EMPTY_TONES = [PANEL, "#133033", "#15382f", "#173f36"]
-PAC_DT, PAC_PAUSE = 0.15, 2.5  # seconds per cell step (speed = 1 / PAC_DT), pause before replay
+PAC_DT, PAC_PAUSE = 0.12, 2.5  # seconds per cell step (speed = 1 / PAC_DT), pause before replay
 GHOST_COLORS = ["#ff0015", "#ff8fd0", "#35e0ff", "#ffa338"]  # red, pink, cyan, orange
 FRIGHT_BLUE = "#2f6bff"
 FRIGHT_SECONDS, FLASH_SECONDS = 6.0, 1.5  # power-pellet time, white flashing at the end
-GHOST_RELEASE = [0, 12, 30, 48]  # ticks before each ghost leaves its corner
+GHOST_RELEASE = [8, 16, 24, 32]  # ticks before each ghost leaves its corner
 RESPAWN_TICKS = 40  # eaten ghost is gone this long
 MAX_TICKS = 1500  # safety cap for the simulation
 LANG_COLORS =[GREEN, "#2a9b5c", "#1f7447", "#154d32", "#283c40"]
@@ -147,9 +147,9 @@ def pac_simulate(lit: list, power: set, ncols: int, rnd: random.Random) -> dict:
     steps4 = [(1, 0), (-1, 0), (0, 1), (0, -1)]
     fright_ticks = max(1, round(FRIGHT_SECONDS / PAC_DT))
     flash_ticks = max(1, round(FLASH_SECONDS / PAC_DT))
-    spawns = [(ncols - 1, 0), (ncols - 1, 6), (ncols // 2, 6), (ncols // 2, 0)]
+    spawns = [(0, 3), (0, 0), (0, 6), (1, 3)]  # all start behind Pac-Man, so they follow him
     ghosts = [{"pos": spawns[i], "spawn": spawns[i], "state": "normal", "release": GHOST_RELEASE[i], "back": 0} for i in range(4)]
-    pac, heading, prev = (0, 3), (1, 0), None
+    pac, heading, prev = (5, 3), (1, 0), None
     pending, eaten = set(lit), {}
     fright_left = 0
     hist_pac = [pac]
@@ -217,20 +217,12 @@ def pac_simulate(lit: list, power: set, ncols: int, rnd: random.Random) -> dict:
             if g["state"] == "fright":
                 if t % 2:
                     continue
-            elif t % 4 == 0:
+            elif t % 3 == 0:
                 continue
             if g["state"] == "fright":
                 goal, sign = pac, -1
             else:
-                sign = 1
-                if i == 0:
-                    goal = pac
-                elif i == 1:
-                    goal = (min(max(pac[0] + 4 * heading[0], 0), ncols - 1), min(max(pac[1] + 4 * heading[1], 0), 6))
-                elif i == 2:
-                    goal = (min(max(2 * pac[0] - red[0], 0), ncols - 1), min(max(2 * pac[1] - red[1], 0), 6))
-                else:
-                    goal = pac if near(g["pos"], pac) > 8 else (0, 6)
+                sign, goal = 1, pac  # every ghost follows Pac-Man
             cand = []
             for dc, dr in steps4:
                 n = (g["pos"][0] + dc, g["pos"][1] + dr)
@@ -239,7 +231,7 @@ def pac_simulate(lit: list, power: set, ncols: int, rnd: random.Random) -> dict:
             free = [n for n in cand if not any(o is not g and o["pos"] == n for o in ghosts)]
             cand = free or cand
             if cand:
-                crowd = lambda n: 0 if g["state"] != "normal" else 2.0 * sum(1 for o in ghosts if o is not g and o["state"] == "normal" and near(n, o["pos"]) <= 2)
+                crowd = lambda n: 0 if g["state"] != "normal" else 1.0 * sum(1 for o in ghosts if o is not g and o["state"] == "normal" and near(n, o["pos"]) <= 2)
                 g["pos"] = min(cand, key=lambda n: (sign * near(n, goal) + crowd(n), rnd.random()))  # normal ghosts spread out so they come from different sides
             if g["state"] == "fright" and g["pos"] == pac:
                 g["state"], g["back"], g["pos"] = "eaten", t + RESPAWN_TICKS, g["spawn"]
