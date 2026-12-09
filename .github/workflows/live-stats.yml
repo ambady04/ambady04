@@ -1,4 +1,4 @@
-name: contribution graph
+name: live stats
 
 on:
   schedule:
@@ -7,14 +7,14 @@ on:
   push:
     branches: [main]
     paths:
-      - scripts/contrib_graph.py
-      - .github/workflows/contrib-graph.yml
+      - scripts/live_stats.py
+      - .github/workflows/live-stats.yml
 
 permissions:
   contents: write
 
 concurrency:
-  group: contrib-graph
+  group: live-stats
   cancel-in-progress: true
 
 jobs:
@@ -26,14 +26,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Render graph
+      - name: Render live numbers
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OWNER: ${{ github.repository_owner }}
-        run: python scripts/contrib_graph.py "$OWNER" assets/contributions.svg
+        run: python scripts/live_stats.py "$OWNER" assets/live-numbers.svg
       - name: Commit if changed
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/contributions.svg
-          git diff --cached --quiet || (git commit -m "chore: update contribution graph" && git push)
+          git add assets/live-numbers.svg
+          git diff --cached --quiet || (git commit -m "chore: update live numbers" && git push)
