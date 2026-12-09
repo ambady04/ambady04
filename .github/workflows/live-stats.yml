@@ -28,7 +28,9 @@ jobs:
           python-version: "3.12"
       - name: Render live numbers
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional read-only PAT (secret PROFILE_TOKEN) lets language totals include private repos.
+          # Without it the built-in token only sees public data. The push below still uses the built-in token.
+          GH_TOKEN: ${{ secrets.PROFILE_TOKEN || secrets.GITHUB_TOKEN }}
           OWNER: ${{ github.repository_owner }}
         run: python scripts/live_stats.py "$OWNER" assets/live-numbers.svg
       - name: Commit if changed

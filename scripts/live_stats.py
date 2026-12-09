@@ -6,6 +6,9 @@ Usage:
     python scripts/live_stats.py --demo [out.svg]          # fake data, local preview only
 
 Stdlib only. Big numerals are embedded glyph paths, so they render without web fonts.
+Language totals cover every non-fork repo the token can read: public only with the built-in
+GITHUB_TOKEN, private too with a read-only PAT. Only language names and percentages are
+rendered, never repo names.
 """
 from __future__ import annotations
 
@@ -19,9 +22,10 @@ from datetime import date, datetime, timezone
 W, PAD = 900, 36
 BG, LINE, PANEL = "#0b191b", "#283c40", "#112529"
 GREEN, MINT, MUTED, WHITE = "#5eff88", "#98feb8", "#82988b", "#ffffff"
+RED = "#ff0015"
 LEVELS = [PANEL, "#154d32", "#1f7447", "#2a9b5c", GREEN]
 EMPTY_TONES = [PANEL, "#133033", "#15382f", "#173f36"]
-SNAKE_LEN, SNAKE_DT, BONUS_PELLETS = 8, 0.2, 55  # SNAKE_DT = seconds per cell step
+SCAN_SECONDS, TAG_COUNT = 15, 8  # seconds per full scan loop; max red tags shown
 LANG_COLORS =[GREEN, "#2a9b5c", "#1f7447", "#154d32", "#283c40"]
 MONO = "Consolas, 'SF Mono', 'JetBrains Mono', Menlo, 'DejaVu Sans Mono', monospace"
 CELL, GAP = 12, 3
@@ -126,116 +130,108 @@ def frame(h: int, body: str, title: str, css: str = "") -> str:
     )
 
 
-def bfs(start, goal_test, blocked, cols=(-4, 56)):
-    """Shortest 4-neighbour path from start to the first cell passing goal_test, avoiding blocked cells."""
-    from collections import deque
-    prev, q = {start: None}, deque([start])
-    while q:
-        cur = q.popleft()
-        if goal_test(cur) and cur != start:
-            path = []
-            while cur is not None:
-                path.append(cur)
-                cur = prev[cur]
-            return path[::-1][1:]
-        for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            nxt = (cur[0] + dc, cur[1] + dr)
-            if nxt in prev or nxt in blocked or not (cols[0] <= nxt[0] <= cols[1] and 0 <= nxt[1] <= 6):
-                continue
-            prev[nxt] = cur
-            q.append(nxt)
-    return None
-
-
-def snake_game(weeks: list, peak: int, gx: int, top: int) -> tuple[str, str]:
-    """Auto-playing snake: eats the real contribution cells plus small bonus pellets, one by one."""
+def scan_game(weeks: list, peak: int, gx: int, top: int) -> tuple[str, str]:
+    """Security-scanner animation: a scan line sweeps the grid, each commit day is 'detected' as it passes."""
     cells = {}
     for wi, wk in enumerate(weeks):
         for d in wk["contributionDays"]:
             cells[(wi, d["weekday"])] = (d["contributionCount"], d["date"])
-    rnd = random.Random(42)
-    real = sorted(k for k, (n, _) in cells.items() if n > 0)
-    empties = sorted(k for k, (n, _) in cells.items() if n == 0)
-    bonus = rnd.sample(empties, min(BONUS_PELLETS, len(empties)))
-    foods = set(real) | set(bonus)
+    ncols = len(weeks)
+    lit = sorted(k for k, (n, _) in cells.items() if n > 0)
+    total = sum(n for n, _ in cells.values())
+    T = float(SCAN_SECONDS)
+    sweep_frac = 0.9
+    gw, gh = ncols * (CELL + GAP) - GAP, 7 * (CELL + GAP) - GAP
     px = lambda c, r: (gx + c * (CELL + GAP), top + r * (CELL + GAP))
-
-    # route: start off-grid on the left, visit foods in a loosely nearest-first, randomised order, leave on the right
-    path, eaten = [(-4, 3)], {}
-    pending = set(foods)
-    while pending:
-        cur = path[-1]
-        body = set(path[-SNAKE_LEN:-1])
-        ranked = sorted(pending, key=lambda f: abs(f[0] - cur[0]) + abs(f[1] - cur[1]))
-        for target in rnd.sample(ranked[:3], min(3, len(ranked))) + ranked[3:]:
-            leg = bfs(cur, lambda c, t=target: c == t, body)
-            if leg:
-                break
-        else:
-            break
-        for cell in leg:
-            path.append(cell)
-            if cell in pending:
-                pending.discard(cell)
-                eaten[cell] = len(path) - 1
-    leg = bfs(path[-1], lambda c: c[0] >= 56, set(path[-SNAKE_LEN:-1])) or []
-    path.extend(leg)
-    steps = len(path) - 1
-    total_s = steps * SNAKE_DT
-
-    def pct(i: int) -> float:
-        return 100 * i / steps
-
-    # keyframes only at corners; the speed stays constant because stop times follow cell counts
-    stops = [0] + [i for i in range(1, steps) if (path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]) != (path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1])] + [steps]
-    frames = "".join(f"{pct(i):.3f}%{{transform:translate({px(*path[i])[0]}px,{px(*path[i])[1]}px)}}" for i in stops)
-    flash_w = 0.8 / total_s * 100
+    pct = lambda sec: 100 * sec / T
+    t_of = lambda c: T * sweep_frac * c / max(ncols - 1, 1)  # moment the scan line reaches column c
+    flash_w = 0.9 / T * 100
     css = [
-        f"@keyframes snake{{{frames}}}",
-        f"@keyframes hf{{0%{{opacity:.95;transform:scale(1.7)}}{flash_w:.3f}%{{opacity:0;transform:scale(1)}}100%{{opacity:0;transform:scale(1)}}}}",
-        f"@keyframes hr{{0%{{opacity:.9;transform:scale(.6)}}{flash_w * 1.6:.3f}%{{opacity:0;transform:scale(3.2)}}100%{{opacity:0;transform:scale(3.2)}}}}",
-        f".hf{{fill:{WHITE};opacity:0;transform-box:fill-box;transform-origin:center;animation:hf {total_s:.2f}s linear infinite}}",
-        f".hr{{fill:none;stroke:{MINT};stroke-width:1.5;opacity:0;transform-box:fill-box;transform-origin:center;animation:hr {total_s:.2f}s linear infinite}}",
+        f"@keyframes scan{{0%{{transform:translateX(0);opacity:0}}2%{{opacity:1}}{sweep_frac * 100 - 1:.1f}%{{opacity:1}}{sweep_frac * 100:.1f}%{{transform:translateX({gw}px);opacity:0}}100%{{transform:translateX({gw}px);opacity:0}}}}",
+        f".scanline{{opacity:0;animation:scan {T:.0f}s linear infinite}}",
+        f"@keyframes hf{{0%{{opacity:.9;transform:scale(1.6)}}{flash_w:.3f}%{{opacity:0;transform:scale(1)}}100%{{opacity:0;transform:scale(1)}}}}",
+        f"@keyframes hr{{0%{{opacity:.9;transform:scale(.6)}}{flash_w * 1.6:.3f}%{{opacity:0;transform:scale(3)}}100%{{opacity:0;transform:scale(3)}}}}",
+        f".hf{{fill:{WHITE};opacity:0;transform-box:fill-box;transform-origin:center;animation:hf {T:.0f}s linear infinite}}",
+        f".hr{{fill:none;stroke:{MINT};stroke-width:1.5;opacity:0;transform-box:fill-box;transform-origin:center;animation:hr {T:.0f}s linear infinite}}",
     ]
     out = []
-    # base layer: dim layered tones for every cell
+    # base layer: every cell as a dim layered tone (undiscovered)
     for (c, r), (n, d) in sorted(cells.items()):
         x, y = px(c, r)
         tone = EMPTY_TONES[sum(map(ord, d)) % len(EMPTY_TONES)]
         out.append(f'<rect x="{x}" y="{y}" width="{CELL}" height="{CELL}" rx="3" fill="{tone}"><title>{n} on {d}</title></rect>')
         out.append(f'<rect x="{x + 3}" y="{y + 3}" width="{CELL - 6}" height="{CELL - 6}" rx="1.5" fill="{GREEN}" fill-opacity=".06"/>')
-    # food: real contribution cells (full size) and bonus pellets (small); each vanishes when eaten, reappears on loop
-    for i, cell in enumerate(sorted(foods)):
-        x, y = px(*cell)
-        step = eaten.get(cell)
-        if step is None:
-            continue
-        p = pct(step)
-        css.append(f"@keyframes e{i}{{0%,{p:.3f}%{{opacity:1}}{min(p + 0.01, 100):.3f}%,100%{{opacity:0}}}}")
-        anim = f'style="animation:e{i} {total_s:.2f}s linear infinite"'
-        if cell in real:
-            n = cells[cell][0]
-            out.append(
-                f'<g {anim}><rect x="{x}" y="{y}" width="{CELL}" height="{CELL}" rx="3" fill="{LEVELS[level(n, peak)]}"/>'
-                f'<rect x="{x + 3}" y="{y + 3}" width="{CELL - 6}" height="{CELL - 6}" rx="1.5" fill="{MINT}" fill-opacity=".35"/></g>'
-            )
-        else:
-            out.append(f'<rect {anim} x="{x + 3}" y="{y + 3}" width="{CELL - 6}" height="{CELL - 6}" rx="1.5" fill="{MINT}" fill-opacity=".75"/>')
-        delay = step * SNAKE_DT
+    # detected commits: revealed (and kept) once the scan line passes their column
+    for c in sorted({c for c, _ in lit}):
+        p = pct(t_of(c))
+        css.append(f"@keyframes r{c}{{0%,{p:.3f}%{{opacity:0}}{p + 0.01:.3f}%,100%{{opacity:1}}}}")
+    for c, r in lit:
+        n = cells[(c, r)][0]
+        x, y = px(c, r)
+        out.append(
+            f'<g style="animation:r{c} {T:.0f}s linear infinite">'
+            f'<rect x="{x}" y="{y}" width="{CELL}" height="{CELL}" rx="3" fill="{LEVELS[level(n, peak)]}"/>'
+            f'<rect x="{x + 3}" y="{y + 3}" width="{CELL - 6}" height="{CELL - 6}" rx="1.5" fill="{MINT}" fill-opacity=".35"/></g>'
+        )
+        delay = t_of(c)
         out.append(f'<rect class="hf" x="{x}" y="{y}" width="{CELL}" height="{CELL}" rx="3" style="animation-delay:{delay:.2f}s"/>')
         out.append(f'<circle class="hr" cx="{x + CELL / 2}" cy="{y + CELL / 2}" r="{CELL / 2}" style="animation-delay:{delay:.2f}s"/>')
-    # snake: one rect per segment, same keyframes, staggered start; clipped to the grid so it enters/leaves cleanly
-    gw, gh = len(weeks) * (CELL + GAP) - GAP, 7 * (CELL + GAP) - GAP
-    segs = []
-    for i in reversed(range(SNAKE_LEN)):
-        t = i / max(SNAKE_LEN - 1, 1)
-        inset = 0 if i == 0 else 1
-        fill = "#e7ffed" if i == 0 else (GREEN if t < 0.5 else "#2a9b5c" if t < 0.8 else "#1f7447")
-        segs.append(
-            f'<rect x="{inset}" y="{inset}" width="{CELL - 2 * inset}" height="{CELL - 2 * inset}" rx="3" fill="{fill}" '
-            f'style="animation:snake {total_s:.2f}s linear {i * SNAKE_DT:.2f}s infinite backwards;transform:translate({px(*path[0])[0]}px,{px(*path[0])[1]}px)"/>'
+    # red finding tags on the busiest days (kept apart so they never overlap)
+    chosen: list[tuple[int, int]] = []
+    for c, r in sorted(lit, key=lambda k: (-cells[k][0], k[0])):
+        if len(chosen) < TAG_COUNT and all(abs(c - c2) >= 5 for c2, _ in chosen):
+            chosen.append((c, r))
+    for k, (c, r) in enumerate(chosen):
+        n = cells[(c, r)][0]
+        label = f"{n} COMMIT{'S' if n != 1 else ''}"
+        w = len(label) * 5.7 + 30
+        x, y = px(c, r)
+        tx = min(max(x + CELL / 2 - w / 2, gx), gx + gw - w)
+        ty = y + CELL + 5 if r < 3 else y - 23
+        a = pct(t_of(c))
+        b = min(pct(t_of(c) + 1.8), 98.0)
+        css.append(f"@keyframes t{k}{{0%,{a:.3f}%{{opacity:0;transform:translateY(5px)}}{a + 0.8:.3f}%{{opacity:1;transform:translateY(0)}}{b:.3f}%{{opacity:1;transform:translateY(0)}}{b + 0.8:.3f}%,100%{{opacity:0;transform:translateY(0)}}}}")
+        out.append(
+            f'<g style="opacity:0;animation:t{k} {T:.0f}s linear infinite"><rect x="{tx:.1f}" y="{ty}" width="{w:.1f}" height="18" rx="3" fill="{RED}"/>'
+            f'<rect x="{tx + 7:.1f}" y="{ty + 6}" width="6" height="6" rx="1" fill="none" stroke="{WHITE}" stroke-width="1.4"/>'
+            + text(label, round(tx + 20, 1), ty + 12.5, WHITE, 9, ls=0.6, bold=True) + '</g>'
         )
-    out.append(f'<clipPath id="gridclip"><rect x="{gx}" y="{top}" width="{gw}" height="{gh}"/></clipPath><g clip-path="url(#gridclip)">{"".join(segs)}</g>')
+    # scan line with a fading trail, clipped to the grid
+    out.append(
+        f'<clipPath id="gridclip"><rect x="{gx}" y="{top - 4}" width="{gw}" height="{gh + 8}"/></clipPath>'
+        f'<linearGradient id="trail" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="{GREEN}" stop-opacity="0"/><stop offset="1" stop-color="{GREEN}" stop-opacity=".32"/></linearGradient>'
+        f'<g clip-path="url(#gridclip)"><g transform="translate({gx} {top - 4})"><g class="scanline">'
+        f'<rect x="-80" y="0" width="80" height="{gh + 8}" fill="url(#trail)"/>'
+        f'<rect x="-1" y="0" width="2" height="{gh + 8}" fill="{MINT}"/></g></g></g>'
+    )
+    # live counter (steps up as columns are scanned) and status line
+    cols = sorted({c for c, _ in lit})
+    steps, cum = [(0.0, 0)], 0
+    for c in cols:
+        cum += sum(cells[(c, r)][0] for r in range(7) if (c, r) in cells and cells[(c, r)][0] > 0)
+        steps.append((t_of(c), cum))
+    for i, (start, val) in enumerate(steps):
+        end = steps[i + 1][0] if i + 1 < len(steps) else T
+        s, e = pct(start), pct(end)
+        if i == 0 and len(steps) > 1:
+            css.append(f"@keyframes n{i}{{0%,{e:.3f}%{{opacity:1}}{e + 0.01:.3f}%,100%{{opacity:0}}}}")
+        elif i == len(steps) - 1 and i > 0:
+            css.append(f"@keyframes n{i}{{0%,{s:.3f}%{{opacity:0}}{s + 0.01:.3f}%,100%{{opacity:1}}}}")
+        elif i > 0:
+            css.append(f"@keyframes n{i}{{0%,{s:.3f}%{{opacity:0}}{s + 0.01:.3f}%,{e:.3f}%{{opacity:1}}{e + 0.01:.3f}%,100%{{opacity:0}}}}")
+        last = i == len(steps) - 1
+        anim = f'animation:n{i} {T:.0f}s linear infinite' if len(steps) > 1 else ""
+        base = "" if last else "opacity:0;"
+        out.append(
+            f'<g style="{base}{anim}">'
+            + text(f"COMMITS FOUND {val:,} / {total:,}", W - PAD, top - 36, WHITE, 10, "end", 1.4, True) + "</g>"
+        )
+    sy = top + 7 * (CELL + GAP) + 58
+    stop = sweep_frac * 100
+    css.append(f"@keyframes st1{{0%,{stop - 0.1:.1f}%{{opacity:1}}{stop:.1f}%,100%{{opacity:0}}}}")
+    css.append(f"@keyframes st2{{0%,{stop - 0.1:.1f}%{{opacity:0}}{stop:.1f}%,100%{{opacity:1}}}}")
+    out.append(f'<g style="opacity:0;animation:st1 {T:.0f}s linear infinite">' + text("STATUS: SCANNING...", PAD, sy, GREEN, 9, ls=1.4) + "</g>")
+    out.append(f'<g style="animation:st2 {T:.0f}s linear infinite">' + text("STATUS: SCAN COMPLETE", PAD, sy, MINT, 9, ls=1.4) + "</g>")
     return "".join(out), "".join(css)
 
 
@@ -259,8 +255,7 @@ def render(data: dict) -> str:
 
     # contribution heatmap with a sweeping ship
     top, gx = 222, PAD
-    out.append(text("SNAKE / EAT THE COMMITS", PAD, 186, MUTED, 10, ls=2.4))
-    out.append(text(f"HIGH SCORE {total:,}", W - PAD, 186, WHITE, 10, "end", 1.4, True))
+    out.append(text("SECURITY SCAN / FINDING COMMITS", PAD, 186, MUTED, 10, ls=2.4))
     # month labels
     last_m = None
     for wi, wk in enumerate(weeks):
@@ -272,7 +267,7 @@ def render(data: dict) -> str:
             last_m = m
     grid_w = len(weeks) * (CELL + GAP)
     grid_bottom = top + 7 * (CELL + GAP)
-    game_svg, game_css = snake_game(weeks, peak, gx, top)
+    game_svg, game_css = scan_game(weeks, peak, gx, top)
     out.append(game_svg)
     ly = grid_bottom + 48
     lx = W - PAD - (5 * (CELL + GAP)) - 60
