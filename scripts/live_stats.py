@@ -25,7 +25,7 @@ GREEN, MINT, MUTED, WHITE = "#5eff88", "#98feb8", "#82988b", "#ffffff"
 RED = "#ff0015"
 LEVELS = [PANEL, "#154d32", "#1f7447", "#2a9b5c", GREEN]
 EMPTY_TONES = [PANEL, "#133033", "#15382f", "#173f36"]
-SCAN_SECONDS, TAG_COUNT = 15, 8  # seconds per full scan loop; max red tags shown
+PAC_DT, PAC_PAUSE, GHOST_LAG = 0.12, 2.5, 14  # seconds per cell, pause before replay, ghost lag in cells
 LANG_COLORS =[GREEN, "#2a9b5c", "#1f7447", "#154d32", "#283c40"]
 MONO = "Consolas, 'SF Mono', 'JetBrains Mono', Menlo, 'DejaVu Sans Mono', monospace"
 CELL, GAP = 12, 3
@@ -130,108 +130,117 @@ def frame(h: int, body: str, title: str, css: str = "") -> str:
     )
 
 
-def scan_game(weeks: list, peak: int, gx: int, top: int) -> tuple[str, str]:
-    """Security-scanner animation: a scan line sweeps the grid, each commit day is 'detected' as it passes."""
+def pac_game(weeks: list, peak: int, gx: int, top: int) -> tuple[str, str]:
+    """Pac-Man sweeps the grid row by row eating every real commit day (pellet), with a ghost chasing."""
     cells = {}
     for wi, wk in enumerate(weeks):
         for d in wk["contributionDays"]:
             cells[(wi, d["weekday"])] = (d["contributionCount"], d["date"])
     ncols = len(weeks)
-    lit = sorted(k for k, (n, _) in cells.items() if n > 0)
     total = sum(n for n, _ in cells.values())
-    T = float(SCAN_SECONDS)
-    sweep_frac = 0.9
-    gw, gh = ncols * (CELL + GAP) - GAP, 7 * (CELL + GAP) - GAP
-    px = lambda c, r: (gx + c * (CELL + GAP), top + r * (CELL + GAP))
+    px = lambda c, r: (gx + c * (CELL + GAP) + CELL / 2, top + r * (CELL + GAP) + CELL / 2)
+    # boustrophedon route: even rows left to right, odd rows right to left; k = step index along the route
+    kmap, k = {}, 0
+    for r in range(7):
+        for c in (range(ncols) if r % 2 == 0 else reversed(range(ncols))):
+            kmap[(c, r)] = k
+            k += 1
+    steps = k - 1
+    end_s = steps * PAC_DT
+    T = end_s + PAC_PAUSE
     pct = lambda sec: 100 * sec / T
-    t_of = lambda c: T * sweep_frac * c / max(ncols - 1, 1)  # moment the scan line reaches column c
-    flash_w = 0.9 / T * 100
-    css = [
-        f"@keyframes scan{{0%{{transform:translateX(0);opacity:0}}2%{{opacity:1}}{sweep_frac * 100 - 1:.1f}%{{opacity:1}}{sweep_frac * 100:.1f}%{{transform:translateX({gw}px);opacity:0}}100%{{transform:translateX({gw}px);opacity:0}}}}",
-        f".scanline{{opacity:0;animation:scan {T:.0f}s linear infinite}}",
-        f"@keyframes hf{{0%{{opacity:.9;transform:scale(1.6)}}{flash_w:.3f}%{{opacity:0;transform:scale(1)}}100%{{opacity:0;transform:scale(1)}}}}",
-        f"@keyframes hr{{0%{{opacity:.9;transform:scale(.6)}}{flash_w * 1.6:.3f}%{{opacity:0;transform:scale(3)}}100%{{opacity:0;transform:scale(3)}}}}",
-        f".hf{{fill:{WHITE};opacity:0;transform-box:fill-box;transform-origin:center;animation:hf {T:.0f}s linear infinite}}",
-        f".hr{{fill:none;stroke:{MINT};stroke-width:1.5;opacity:0;transform-box:fill-box;transform-origin:center;animation:hr {T:.0f}s linear infinite}}",
+    css = []
+
+    # pac-man and ghost share one set of stops: row ends plus the one-cell hop down between rows
+    stops: list[tuple[float, float, float, int]] = []  # (seconds, x, y, rotation)
+    for r in range(7):
+        c_start, c_end = (0, ncols - 1) if r % 2 == 0 else (ncols - 1, 0)
+        rot = 0 if r % 2 == 0 else 180
+        if r == 0:
+            stops.append((0.0, *px(c_start, r), rot))
+        stops.append((kmap[(c_end, r)] * PAC_DT, *px(c_end, r), rot))
+        if r < 6:
+            t_hop = kmap[(c_end, r)] * PAC_DT
+            nxt_rot = 180 if r % 2 == 0 else 0
+            stops.append((t_hop + 0.002, *px(c_end, r), 90))
+            stops.append((t_hop + PAC_DT, *px(c_end, r + 1), 90))
+            stops.append((t_hop + PAC_DT + 0.002, *px(c_end, r + 1), nxt_rot))
+    stops.append((T - 0.02, *px(ncols - 1, 6), 0))
+    stops.append((T, *px(0, 0), 0))
+    pac_frames = "".join(f"{pct(t):.4f}%{{transform:translate({x:.1f}px,{y:.1f}px) rotate({rot}deg)}}" for t, x, y, rot in stops)
+    ghost_frames = "".join(f"{pct(t):.4f}%{{transform:translate({x:.1f}px,{y:.1f}px)}}" for t, x, y, _ in stops)
+    lag = GHOST_LAG * PAC_DT
+    css += [
+        f"@keyframes pac{{{pac_frames}}}",
+        f"@keyframes ghost{{{ghost_frames}}}",
+        f"@keyframes gshow{{0%,{pct(lag):.3f}%{{opacity:0}}{pct(lag) + 0.01:.3f}%,{pct(end_s + lag * 0.4):.3f}%{{opacity:1}}{pct(end_s + lag * 0.4) + 0.01:.3f}%,100%{{opacity:0}}}}",
+        f"@keyframes pshow{{0%,{pct(end_s + 0.3):.3f}%{{opacity:1}}{pct(end_s + 0.8):.3f}%,100%{{opacity:0}}}}",
+        "@keyframes chomp{0%{transform:scaleY(.12)}100%{transform:scaleY(1)}}",
+        ".mouth{transform-origin:0 0;animation:chomp .22s ease-in-out infinite alternate}",
+        "@keyframes pwr{from{transform:scale(1)}to{transform:scale(1.35)}}",
+        ".pwr{transform-box:fill-box;transform-origin:center;animation:pwr .6s ease-in-out infinite alternate}",
     ]
     out = []
-    # base layer: every cell as a dim layered tone (undiscovered)
+    # base layer: every cell as a dim layered tone
     for (c, r), (n, d) in sorted(cells.items()):
         x, y = px(c, r)
         tone = EMPTY_TONES[sum(map(ord, d)) % len(EMPTY_TONES)]
-        out.append(f'<rect x="{x}" y="{y}" width="{CELL}" height="{CELL}" rx="3" fill="{tone}"><title>{n} on {d}</title></rect>')
-        out.append(f'<rect x="{x + 3}" y="{y + 3}" width="{CELL - 6}" height="{CELL - 6}" rx="1.5" fill="{GREEN}" fill-opacity=".06"/>')
-    # detected commits: revealed (and kept) once the scan line passes their column
-    for c in sorted({c for c, _ in lit}):
-        p = pct(t_of(c))
-        css.append(f"@keyframes r{c}{{0%,{p:.3f}%{{opacity:0}}{p + 0.01:.3f}%,100%{{opacity:1}}}}")
-    for c, r in lit:
+        out.append(f'<rect x="{x - CELL / 2}" y="{y - CELL / 2}" width="{CELL}" height="{CELL}" rx="3" fill="{tone}"><title>{n} on {d}</title></rect>')
+        out.append(f'<rect x="{x - CELL / 2 + 3}" y="{y - CELL / 2 + 3}" width="{CELL - 6}" height="{CELL - 6}" rx="1.5" fill="{GREEN}" fill-opacity=".06"/>')
+    # pellets: one per real commit day, each vanishes the moment Pac-Man reaches it
+    lit = sorted(((c, r) for (c, r), (n, _) in cells.items() if n > 0), key=lambda cr: kmap[cr])
+    power_cells = set(sorted(lit, key=lambda cr: (-cells[cr][0], kmap[cr]))[:3])  # the three busiest days
+    for i, (c, r) in enumerate(lit):
         n = cells[(c, r)][0]
         x, y = px(c, r)
+        power = (c, r) in power_cells
+        p = pct(kmap[(c, r)] * PAC_DT)
+        css.append(f"@keyframes e{i}{{0%,{p:.3f}%{{opacity:1;transform:scale(1)}}{min(p + 0.5, 99.9):.3f}%,100%{{opacity:0;transform:scale(1.9)}}}}")
+        radius = 5.2 if power else 2.4 + 0.65 * level(n, peak)
         out.append(
-            f'<g style="animation:r{c} {T:.0f}s linear infinite">'
-            f'<rect x="{x}" y="{y}" width="{CELL}" height="{CELL}" rx="3" fill="{LEVELS[level(n, peak)]}"/>'
-            f'<rect x="{x + 3}" y="{y + 3}" width="{CELL - 6}" height="{CELL - 6}" rx="1.5" fill="{MINT}" fill-opacity=".35"/></g>'
+            f'<g style="animation:e{i} {T:.1f}s linear infinite;transform-box:fill-box;transform-origin:center">'
+            f'<circle class="{"pwr" if power else ""}" cx="{x}" cy="{y}" r="{radius}" fill="{WHITE if power else MINT}" fill-opacity="{1 if power else .9}"/></g>'
         )
-        delay = t_of(c)
-        out.append(f'<rect class="hf" x="{x}" y="{y}" width="{CELL}" height="{CELL}" rx="3" style="animation-delay:{delay:.2f}s"/>')
-        out.append(f'<circle class="hr" cx="{x + CELL / 2}" cy="{y + CELL / 2}" r="{CELL / 2}" style="animation-delay:{delay:.2f}s"/>')
-    # red finding tags on the busiest days (kept apart so they never overlap)
-    chosen: list[tuple[int, int]] = []
-    for c, r in sorted(lit, key=lambda k: (-cells[k][0], k[0])):
-        if len(chosen) < TAG_COUNT and all(abs(c - c2) >= 5 for c2, _ in chosen):
-            chosen.append((c, r))
-    for k, (c, r) in enumerate(chosen):
-        n = cells[(c, r)][0]
-        label = f"{n} COMMIT{'S' if n != 1 else ''}"
-        w = len(label) * 5.7 + 30
-        x, y = px(c, r)
-        tx = min(max(x + CELL / 2 - w / 2, gx), gx + gw - w)
-        ty = y + CELL + 5 if r < 3 else y - 23
-        a = pct(t_of(c))
-        b = min(pct(t_of(c) + 1.8), 98.0)
-        css.append(f"@keyframes t{k}{{0%,{a:.3f}%{{opacity:0;transform:translateY(5px)}}{a + 0.8:.3f}%{{opacity:1;transform:translateY(0)}}{b:.3f}%{{opacity:1;transform:translateY(0)}}{b + 0.8:.3f}%,100%{{opacity:0;transform:translateY(0)}}}}")
-        out.append(
-            f'<g style="opacity:0;animation:t{k} {T:.0f}s linear infinite"><rect x="{tx:.1f}" y="{ty}" width="{w:.1f}" height="18" rx="3" fill="{RED}"/>'
-            f'<rect x="{tx + 7:.1f}" y="{ty + 6}" width="6" height="6" rx="1" fill="none" stroke="{WHITE}" stroke-width="1.4"/>'
-            + text(label, round(tx + 20, 1), ty + 12.5, WHITE, 9, ls=0.6, bold=True) + '</g>'
-        )
-    # scan line with a fading trail, clipped to the grid
+    # ghost (behind) and pac-man (in front)
     out.append(
-        f'<clipPath id="gridclip"><rect x="{gx}" y="{top - 4}" width="{gw}" height="{gh + 8}"/></clipPath>'
-        f'<linearGradient id="trail" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="{GREEN}" stop-opacity="0"/><stop offset="1" stop-color="{GREEN}" stop-opacity=".32"/></linearGradient>'
-        f'<g clip-path="url(#gridclip)"><g transform="translate({gx} {top - 4})"><g class="scanline">'
-        f'<rect x="-80" y="0" width="80" height="{gh + 8}" fill="url(#trail)"/>'
-        f'<rect x="-1" y="0" width="2" height="{gh + 8}" fill="{MINT}"/></g></g></g>'
+        f'<g style="animation:ghost {T:.1f}s linear infinite,gshow {T:.1f}s linear infinite;animation-delay:{lag:.2f}s,0s;animation-fill-mode:backwards">'
+        f'<path d="M-6.5 6.5 L-6.5 -1 A6.5 6.5 0 0 1 6.5 -1 L6.5 6.5 L3.5 4 L0 6.5 L-3.5 4 Z" fill="{RED}"/>'
+        f'<circle cx="-2.4" cy="-1.2" r="1.7" fill="{WHITE}"/><circle cx="2.4" cy="-1.2" r="1.7" fill="{WHITE}"/>'
+        f'<circle cx="-2" cy="-1.2" r=".8" fill="{BG}"/><circle cx="2.8" cy="-1.2" r=".8" fill="{BG}"/></g>'
     )
-    # live counter (steps up as columns are scanned) and status line
-    cols = sorted({c for c, _ in lit})
-    steps, cum = [(0.0, 0)], 0
-    for c in cols:
-        cum += sum(cells[(c, r)][0] for r in range(7) if (c, r) in cells and cells[(c, r)][0] > 0)
-        steps.append((t_of(c), cum))
-    for i, (start, val) in enumerate(steps):
-        end = steps[i + 1][0] if i + 1 < len(steps) else T
+    out.append(
+        f'<clipPath id="pacclip"><circle r="6.8"/></clipPath>'
+        f'<g style="animation:pac {T:.1f}s linear infinite,pshow {T:.1f}s linear infinite">'
+        f'<circle r="6.8" fill="{GREEN}"/><g clip-path="url(#pacclip)"><polygon class="mouth" points="0,0 9,-6 9,6" fill="{BG}"/></g></g>'
+    )
+    # counter steps up each time a pellet is eaten
+    steps_c, cum = [(0.0, 0)], 0
+    for cr in lit:
+        cum += cells[cr][0]
+        steps_c.append((kmap[cr] * PAC_DT, cum))
+    for i, (start, val) in enumerate(steps_c):
+        end = steps_c[i + 1][0] if i + 1 < len(steps_c) else T
         s, e = pct(start), pct(end)
-        if i == 0 and len(steps) > 1:
+        last = i == len(steps_c) - 1
+        if len(steps_c) == 1:
+            anim = ""
+        elif i == 0:
             css.append(f"@keyframes n{i}{{0%,{e:.3f}%{{opacity:1}}{e + 0.01:.3f}%,100%{{opacity:0}}}}")
-        elif i == len(steps) - 1 and i > 0:
+            anim = f"animation:n{i} {T:.1f}s linear infinite"
+        elif last:
             css.append(f"@keyframes n{i}{{0%,{s:.3f}%{{opacity:0}}{s + 0.01:.3f}%,100%{{opacity:1}}}}")
-        elif i > 0:
+            anim = f"animation:n{i} {T:.1f}s linear infinite"
+        else:
             css.append(f"@keyframes n{i}{{0%,{s:.3f}%{{opacity:0}}{s + 0.01:.3f}%,{e:.3f}%{{opacity:1}}{e + 0.01:.3f}%,100%{{opacity:0}}}}")
-        last = i == len(steps) - 1
-        anim = f'animation:n{i} {T:.0f}s linear infinite' if len(steps) > 1 else ""
+            anim = f"animation:n{i} {T:.1f}s linear infinite"
         base = "" if last else "opacity:0;"
-        out.append(
-            f'<g style="{base}{anim}">'
-            + text(f"COMMITS FOUND {val:,} / {total:,}", W - PAD, top - 36, WHITE, 10, "end", 1.4, True) + "</g>"
-        )
+        out.append(f'<g style="{base}{anim}">' + text(f"COMMITS EATEN {val:,} / {total:,}", W - PAD, top - 36, WHITE, 10, "end", 1.4, True) + "</g>")
     sy = top + 7 * (CELL + GAP) + 58
-    stop = sweep_frac * 100
-    css.append(f"@keyframes st1{{0%,{stop - 0.1:.1f}%{{opacity:1}}{stop:.1f}%,100%{{opacity:0}}}}")
-    css.append(f"@keyframes st2{{0%,{stop - 0.1:.1f}%{{opacity:0}}{stop:.1f}%,100%{{opacity:1}}}}")
-    out.append(f'<g style="opacity:0;animation:st1 {T:.0f}s linear infinite">' + text("STATUS: SCANNING...", PAD, sy, GREEN, 9, ls=1.4) + "</g>")
-    out.append(f'<g style="animation:st2 {T:.0f}s linear infinite">' + text("STATUS: SCAN COMPLETE", PAD, sy, MINT, 9, ls=1.4) + "</g>")
+    cut = pct(end_s)
+    css.append(f"@keyframes st1{{0%,{cut - 0.1:.2f}%{{opacity:1}}{cut:.2f}%,100%{{opacity:0}}}}")
+    css.append(f"@keyframes st2{{0%,{cut - 0.1:.2f}%{{opacity:0}}{cut:.2f}%,100%{{opacity:1}}}}")
+    out.append(f'<g style="opacity:0;animation:st1 {T:.1f}s linear infinite">' + text("STATUS: CHOMPING...", PAD, sy, GREEN, 9, ls=1.4) + "</g>")
+    out.append(f'<g style="animation:st2 {T:.1f}s linear infinite">' + text("STATUS: BOARD CLEARED", PAD, sy, MINT, 9, ls=1.4) + "</g>")
     return "".join(out), "".join(css)
 
 
@@ -255,7 +264,7 @@ def render(data: dict) -> str:
 
     # contribution heatmap with a sweeping ship
     top, gx = 222, PAD
-    out.append(text("SECURITY SCAN / FINDING COMMITS", PAD, 186, MUTED, 10, ls=2.4))
+    out.append(text("PAC-MAN / EAT THE COMMITS", PAD, 186, MUTED, 10, ls=2.4))
     # month labels
     last_m = None
     for wi, wk in enumerate(weeks):
@@ -267,7 +276,7 @@ def render(data: dict) -> str:
             last_m = m
     grid_w = len(weeks) * (CELL + GAP)
     grid_bottom = top + 7 * (CELL + GAP)
-    game_svg, game_css = scan_game(weeks, peak, gx, top)
+    game_svg, game_css = pac_game(weeks, peak, gx, top)
     out.append(game_svg)
     ly = grid_bottom + 48
     lx = W - PAD - (5 * (CELL + GAP)) - 60
