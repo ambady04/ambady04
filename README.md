@@ -22,6 +22,9 @@
 <img src="./assets/project-5.svg" alt="3D Stadium" width="100%" />
 <img src="./assets/project-6.svg" alt="MMM LMS" width="100%" />
 
+<img src="./assets/label-contrib.svg" alt="Contributions" width="100%" />
+<img src="./assets/contributions.svg" alt="GitHub contribution graph" width="100%" />
+
 <sub>
 <a href="https://uno-eight-xi.vercel.app">[ UNO LIVE ]</a> &nbsp;
 <a href="https://anime-web-green.vercel.app">[ KIXO LIVE ]</a> &nbsp;
