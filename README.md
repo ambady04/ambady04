@@ -1,35 +1,34 @@
 <div align="center">
 
-<img src="./assets/hero.svg" alt="ambady@dev: whoami - Ambady Mattathil, Full Stack Developer" width="100%" />
+<a href="https://ambady.space"><img src="./assets/hero.svg" alt="Ambady: Full Stack Developer and DevOps. Python, Django, FastAPI, Next.js" width="100%" /></a>
 
-<a href="https://ambady.space"><img src="https://img.shields.io/badge/WEB-ambady.space-0d1117?style=flat-square&logo=googlechrome&logoColor=3fb950&labelColor=161b22" alt="Website" /></a>
-<a href="https://linkedin.com/in/ambady-mattathil"><img src="https://img.shields.io/badge/IN-ambady--mattathil-0d1117?style=flat-square&logo=linkedin&logoColor=58a6ff&labelColor=161b22" alt="LinkedIn" /></a>
+<img src="./assets/label-story.svg" alt="Story" width="100%" />
+<a href="https://ambady.space"><img src="./assets/story.svg" alt="Ambady Mattathil, Full Stack Developer from Kerala, India" width="100%" /></a>
 
-</div>
+<img src="./assets/label-stats.svg" alt="Stats" width="100%" />
+<img src="./assets/stats.svg" alt="4+ years, 4 roles, 19 technologies, 5 certifications" width="100%" />
 
-## `$ cat stack.txt`
+<img src="./assets/label-arsenal.svg" alt="Arsenal" width="100%" />
+<img src="./assets/arsenal.svg" alt="Python, JavaScript, TypeScript, Django, DRF, FastAPI, Celery, WebSockets, React, Next.js, PostgreSQL, MySQL, Redis, Docker, Git, GitLab CI/CD, AWS EC2, Nginx, Gunicorn" width="100%" />
 
-<div align="center">
-<img src="https://skillicons.dev/icons?i=python,django,fastapi,postgres,docker,redis,nextjs,ts,react,tailwind,git,linux&perline=12&theme=dark" alt="Tech stack" />
-</div>
+<img src="./assets/label-experience.svg" alt="Experience" width="100%" />
+<img src="./assets/experience.svg" alt="AlgoBiz Innovations, Ribos (Talrop), Talrop, Steyp" width="100%" />
 
-## `$ ls projects/`
+<img src="./assets/label-projects.svg" alt="Projects" width="100%" />
+<a href="https://github.com/ambady04/UNO"><img src="./assets/project-1.svg" alt="UNO Multiplayer" width="100%" /></a>
+<a href="https://github.com/ambady04/anime-web"><img src="./assets/project-2.svg" alt="KIXO" width="100%" /></a>
+<a href="https://github.com/ambady04/ambady-portfolio"><img src="./assets/project-3.svg" alt="Portfolio" width="100%" /></a>
+<img src="./assets/project-4.svg" alt="GPGTC" width="100%" />
+<img src="./assets/project-5.svg" alt="3D Stadium" width="100%" />
+<img src="./assets/project-6.svg" alt="MMM LMS" width="100%" />
 
-| project | what it is | stack |
-| --- | --- | --- |
-| [`ambady-portfolio`](https://github.com/ambady04/ambady-portfolio) | Personal portfolio: [ambady.space](https://ambady.space) | TypeScript |
-| [`UNO`](https://github.com/ambady04/UNO) | Responsive UNO card game with real-time multiplayer and turn-based sync | TypeScript |
-| [`anime-web`](https://github.com/ambady04/anime-web) | KIXO: glassmorphism streaming UI with custom video player, watch history and watchlist ([live](https://anime-web-green.vercel.app)) | Next.js, Tailwind, Framer Motion |
+<sub>
+<a href="https://uno-eight-xi.vercel.app">[ UNO LIVE ]</a> &nbsp;
+<a href="https://anime-web-green.vercel.app">[ KIXO LIVE ]</a> &nbsp;
+<a href="https://ambady.space">[ PORTFOLIO ]</a> &nbsp;
+<a href="https://www.linkedin.com/in/ambady-mattathil/">[ LINKEDIN ]</a>
+</sub>
 
-## `$ git log --oneline --me`
+<a href="https://ambady.space"><img src="./assets/contact.svg" alt="Let's build something. ambady.space" width="100%" /></a>
 
-```text
-build    APIs: Django + DRF, FastAPI, PostgreSQL
-ship     Docker, CI/CD, zero-downtime migrations
-verify   pytest, ruff, pyright before "done"
-```
-
-<div align="center">
-<br />
-<a target="_blank" href="https://ambady.space"><img src="./assets/cta.svg" alt="Have a project? Let's talk: ambady.space" width="100%" /></a>
 </div>
