@@ -299,7 +299,7 @@ def render(data: dict) -> str:
 
     foot = 548
     out.append(f'<line x1="{PAD}" y1="{foot}" x2="{W - PAD}" y2="{foot}" stroke="{LINE}"/>')
-    out.append(text(f"LIVE FROM GITHUB / AUTO-REFRESHED DAILY / LAST UPDATE {datetime.now(timezone.utc):%Y-%m-%d}", PAD, foot + 26, MUTED, 9, ls=1.4))
+    out.append(text(f"LIVE FROM GITHUB / AUTO-REFRESHED DAILY / LAST UPDATE {datetime.now(timezone.utc):%d-%m-%Y}", PAD, foot + 26, MUTED, 9, ls=1.4))
     css = game_css
     return frame(584, "".join(out), f"Live numbers: {total} contributions, {current} day streak, {data['prs']} pull requests", css)
 
