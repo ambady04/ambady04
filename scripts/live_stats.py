@@ -20,7 +20,9 @@ W, PAD = 900, 36
 BG, LINE, PANEL = "#0b191b", "#283c40", "#112529"
 GREEN, MINT, MUTED, WHITE = "#5eff88", "#98feb8", "#82988b", "#ffffff"
 LEVELS = [PANEL, "#154d32", "#1f7447", "#2a9b5c", GREEN]
-LANG_COLORS = [GREEN, "#2a9b5c", "#1f7447", "#154d32", "#283c40"]
+EMPTY_TONES = [PANEL, "#133033", "#15382f", "#173f36"]
+SWEEP_SECONDS = 26
+LANG_COLORS =[GREEN, "#2a9b5c", "#1f7447", "#154d32", "#283c40"]
 MONO = "Consolas, 'SF Mono', 'JetBrains Mono', Menlo, 'DejaVu Sans Mono', monospace"
 CELL, GAP = 12, 3
 
@@ -155,15 +157,32 @@ def render(data: dict) -> str:
             if wi < len(weeks) - 2:
                 out.append(text(date(2000, m, 1).strftime("%b").upper(), x, 210, MUTED, 9, ls=1.2))
             last_m = m
+        # when the ship passes this column (one-way sweep, looping every SWEEP_SECONDS)
+        delay = SWEEP_SECONDS * wi / max(len(weeks) - 1, 1)
         for d in days:
             n = d["contributionCount"]
-            out.append(f'<rect x="{x}" y="{top + d["weekday"] * (CELL + GAP)}" width="{CELL}" height="{CELL}" rx="3" fill="{LEVELS[level(n, peak)]}"><title>{n} on {d["date"]}</title></rect>')
+            lv = level(n, peak)
+            y = top + d["weekday"] * (CELL + GAP)
+            if lv == 0:
+                # empty cells: stable dim-green tones (seeded by date) so the field reads as layered, not flat
+                tone = EMPTY_TONES[sum(map(ord, d["date"])) % len(EMPTY_TONES)]
+                out.append(f'<rect x="{x}" y="{y}" width="{CELL}" height="{CELL}" rx="3" fill="{tone}"><title>0 on {d["date"]}</title></rect>')
+                out.append(f'<rect x="{x + 3}" y="{y + 3}" width="{CELL - 6}" height="{CELL - 6}" rx="1.5" fill="{GREEN}" fill-opacity=".06"/>')
+            else:
+                out.append(f'<rect x="{x}" y="{y}" width="{CELL}" height="{CELL}" rx="3" fill="{LEVELS[lv]}"><title>{n} on {d["date"]}</title></rect>')
+                out.append(f'<rect x="{x + 3}" y="{y + 3}" width="{CELL - 6}" height="{CELL - 6}" rx="1.5" fill="{MINT}" fill-opacity=".35"/>')
+                # laser impact: white flash, then two expanding shock rings
+                cx, cy = x + CELL / 2, y + CELL / 2
+                out.append(f'<rect class="hf" x="{x}" y="{y}" width="{CELL}" height="{CELL}" rx="3" style="animation-delay:{delay:.2f}s"/>')
+                out.append(f'<circle class="hr" cx="{cx}" cy="{cy}" r="{CELL / 2}" style="animation-delay:{delay:.2f}s"/>')
+                out.append(f'<circle class="hr" cx="{cx}" cy="{cy}" r="{CELL / 2}" style="animation-delay:{delay + 0.25:.2f}s"/>')
     grid_w = len(weeks) * (CELL + GAP)
     grid_bottom = top + 7 * (CELL + GAP)
     sweep = grid_w - CELL - GAP
     out.append(
         f'<g transform="translate({gx + CELL / 2} {grid_bottom + 6})"><g class="ship">'
-        f'<rect x="-1.5" y="{top - grid_bottom - 6}" width="3" height="{grid_bottom - top + 6}" fill="url(#beam)"/>'
+        f'<rect class="beam" x="-1.5" y="{top - grid_bottom - 6}" width="3" height="{grid_bottom - top + 6}" fill="url(#beam)"/>'
+        f'<circle cx="0" cy="-2" r="5" fill="{GREEN}" fill-opacity=".35"/>'
         f'<polygon points="0,0 5,10 13,13 13,19 -13,19 -13,13 -5,10" fill="{GREEN}"/></g></g>'
     )
     ly = grid_bottom + 48
@@ -192,7 +211,16 @@ def render(data: dict) -> str:
     foot = 548
     out.append(f'<line x1="{PAD}" y1="{foot}" x2="{W - PAD}" y2="{foot}" stroke="{LINE}"/>')
     out.append(text(f"LIVE FROM GITHUB / AUTO-REFRESHED DAILY / LAST UPDATE {datetime.now(timezone.utc):%Y-%m-%d}", PAD, foot + 26, MUTED, 9, ls=1.4))
-    css = f"@keyframes sweep{{from{{transform:translateX(0)}}to{{transform:translateX({sweep}px)}}}}.ship{{animation:sweep 26s ease-in-out infinite alternate}}"
+    s = f"{SWEEP_SECONDS}s"
+    css = (
+        f"@keyframes sweep{{0%{{transform:translateX(0);opacity:0}}2%{{opacity:1}}98%{{opacity:1}}100%{{transform:translateX({sweep}px);opacity:0}}}}"
+        f".ship{{animation:sweep {s} linear infinite}}"
+        "@keyframes pulse{from{opacity:.5}to{opacity:1}}.beam{animation:pulse .45s ease-in-out infinite alternate}"
+        "@keyframes hf{0%{opacity:.95;transform:scale(1.7)}4%{opacity:0;transform:scale(1)}100%{opacity:0;transform:scale(1)}}"
+        f".hf{{fill:{WHITE};opacity:0;transform-box:fill-box;transform-origin:center;animation:hf {s} linear infinite}}"
+        "@keyframes hr{0%{opacity:.9;transform:scale(.6)}6%{opacity:0;transform:scale(3.2)}100%{opacity:0;transform:scale(3.2)}}"
+        f".hr{{fill:none;stroke:{MINT};stroke-width:1.5;opacity:0;transform-box:fill-box;transform-origin:center;animation:hr {s} linear infinite}}"
+    )
     return frame(584, "".join(out), f"Live numbers: {total} contributions, {current} day streak, {data['prs']} pull requests", css)
 
 
