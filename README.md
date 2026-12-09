@@ -31,5 +31,5 @@ verify   pytest, ruff, pyright before "done"
 
 <div align="center">
 <br />
-<a href="https://ambady.space"><img src="./assets/cta.svg" alt="Have a project? Let's talk: ambady.space" width="100%" /></a>
+<a target="_blank" href="https://ambady.space"><img src="./assets/cta.svg" alt="Have a project? Let's talk: ambady.space" width="100%" /></a>
 </div>
