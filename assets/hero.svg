@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="300" viewBox="0 0 900 300" role="img" aria-label="ambady@dev: whoami - Ambady Mattathil, Full Stack Developer">
+  <style>
+    .mono { font-family: 'JetBrains Mono', 'Fira Code', Consolas, 'Courier New', monospace; }
+    .dim { fill: #6e7681; }
+    .prompt { fill: #3fb950; }
+    .txt { fill: #e6edf3; }
+    .acc { fill: #58a6ff; }
+    .warm { fill: #d29922; }
+    .cursor { fill: #3fb950; animation: blink 1.1s steps(1) infinite; }
+    @keyframes blink { 50% { opacity: 0; } }
+  </style>
+  <rect width="900" height="300" rx="10" fill="#0d1117"/>
+  <rect width="900" height="36" rx="10" fill="#161b22"/>
+  <rect y="26" width="900" height="10" fill="#161b22"/>
+  <circle cx="22" cy="18" r="6" fill="#ff5f56"/>
+  <circle cx="44" cy="18" r="6" fill="#ffbd2e"/>
+  <circle cx="66" cy="18" r="6" fill="#27c93f"/>
+  <text x="450" y="23" text-anchor="middle" class="mono dim" font-size="13">ambady@dev: ~</text>
+
+  <g class="mono" font-size="18">
+    <text x="30" y="82"><tspan class="prompt">$</tspan><tspan class="txt"> whoami</tspan></text>
+    <text x="30" y="118" class="txt" font-size="30" font-weight="700">Ambady Mattathil</text>
+    <text x="30" y="150"><tspan class="dim">role   </tspan><tspan class="acc">Full Stack Developer</tspan></text>
+    <text x="30" y="176"><tspan class="dim">stack  </tspan><tspan class="txt">Python · Django · FastAPI · PostgreSQL · Next.js</tspan></text>
+    <text x="30" y="202"><tspan class="dim">focus  </tspan><tspan class="txt">backend APIs that are typed, tested and boring in prod</tspan></text>
+    <text x="30" y="228"><tspan class="dim">web    </tspan><tspan class="warm">ambady.space</tspan></text>
+    <text x="30" y="270"><tspan class="prompt">$</tspan><tspan class="txt"> ./ship --quality high</tspan><tspan class="cursor" dx="6">█</tspan></text>
+  </g>
+</svg>
