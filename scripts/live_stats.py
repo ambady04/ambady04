@@ -21,7 +21,7 @@ BG, LINE, PANEL = "#0b191b", "#283c40", "#112529"
 GREEN, MINT, MUTED, WHITE = "#5eff88", "#98feb8", "#82988b", "#ffffff"
 LEVELS = [PANEL, "#154d32", "#1f7447", "#2a9b5c", GREEN]
 EMPTY_TONES = [PANEL, "#133033", "#15382f", "#173f36"]
-SWEEP_SECONDS = 26
+SNAKE_LEN, SNAKE_DT, BONUS_PELLETS = 8, 0.1, 55
 LANG_COLORS =[GREEN, "#2a9b5c", "#1f7447", "#154d32", "#283c40"]
 MONO = "Consolas, 'SF Mono', 'JetBrains Mono', Menlo, 'DejaVu Sans Mono', monospace"
 CELL, GAP = 12, 3
@@ -70,7 +70,7 @@ def fetch(login: str, token: str) -> dict:
 def demo() -> dict:
     rnd = random.Random(3)
     weeks = [
-        {"contributionDays": [{"date": date.fromordinal(date.today().toordinal() - (52 - w) * 7 + d).isoformat(), "contributionCount": rnd.choice([0, 0, 0, 1, 2, 4, 7, 12]), "weekday": d} for d in range(7)]}
+        {"contributionDays": [{"date": date.fromordinal(date.today().toordinal() - (52 - w) * 7 + d).isoformat(), "contributionCount": rnd.choice([0] * 14 + [1, 2, 4, 7]), "weekday": d} for d in range(7)]}
         for w in range(53)
     ]
     total = sum(d["contributionCount"] for w in weeks for d in w["contributionDays"])
@@ -126,6 +126,119 @@ def frame(h: int, body: str, title: str, css: str = "") -> str:
     )
 
 
+def bfs(start, goal_test, blocked, cols=(-4, 56)):
+    """Shortest 4-neighbour path from start to the first cell passing goal_test, avoiding blocked cells."""
+    from collections import deque
+    prev, q = {start: None}, deque([start])
+    while q:
+        cur = q.popleft()
+        if goal_test(cur) and cur != start:
+            path = []
+            while cur is not None:
+                path.append(cur)
+                cur = prev[cur]
+            return path[::-1][1:]
+        for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nxt = (cur[0] + dc, cur[1] + dr)
+            if nxt in prev or nxt in blocked or not (cols[0] <= nxt[0] <= cols[1] and 0 <= nxt[1] <= 6):
+                continue
+            prev[nxt] = cur
+            q.append(nxt)
+    return None
+
+
+def snake_game(weeks: list, peak: int, gx: int, top: int) -> tuple[str, str]:
+    """Auto-playing snake: eats the real contribution cells plus small bonus pellets, one by one."""
+    cells = {}
+    for wi, wk in enumerate(weeks):
+        for d in wk["contributionDays"]:
+            cells[(wi, d["weekday"])] = (d["contributionCount"], d["date"])
+    rnd = random.Random(42)
+    real = sorted(k for k, (n, _) in cells.items() if n > 0)
+    empties = sorted(k for k, (n, _) in cells.items() if n == 0)
+    bonus = rnd.sample(empties, min(BONUS_PELLETS, len(empties)))
+    foods = set(real) | set(bonus)
+    px = lambda c, r: (gx + c * (CELL + GAP), top + r * (CELL + GAP))
+
+    # route: start off-grid on the left, visit foods in a loosely nearest-first, randomised order, leave on the right
+    path, eaten = [(-4, 3)], {}
+    pending = set(foods)
+    while pending:
+        cur = path[-1]
+        body = set(path[-SNAKE_LEN:-1])
+        ranked = sorted(pending, key=lambda f: abs(f[0] - cur[0]) + abs(f[1] - cur[1]))
+        for target in rnd.sample(ranked[:3], min(3, len(ranked))) + ranked[3:]:
+            leg = bfs(cur, lambda c, t=target: c == t, body)
+            if leg:
+                break
+        else:
+            break
+        for cell in leg:
+            path.append(cell)
+            if cell in pending:
+                pending.discard(cell)
+                eaten[cell] = len(path) - 1
+    leg = bfs(path[-1], lambda c: c[0] >= 56, set(path[-SNAKE_LEN:-1])) or []
+    path.extend(leg)
+    steps = len(path) - 1
+    total_s = steps * SNAKE_DT
+
+    def pct(i: int) -> float:
+        return 100 * i / steps
+
+    # keyframes only at corners; the speed stays constant because stop times follow cell counts
+    stops = [0] + [i for i in range(1, steps) if (path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]) != (path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1])] + [steps]
+    frames = "".join(f"{pct(i):.3f}%{{transform:translate({px(*path[i])[0]}px,{px(*path[i])[1]}px)}}" for i in stops)
+    flash_w = 0.8 / total_s * 100
+    css = [
+        f"@keyframes snake{{{frames}}}",
+        f"@keyframes hf{{0%{{opacity:.95;transform:scale(1.7)}}{flash_w:.3f}%{{opacity:0;transform:scale(1)}}100%{{opacity:0;transform:scale(1)}}}}",
+        f"@keyframes hr{{0%{{opacity:.9;transform:scale(.6)}}{flash_w * 1.6:.3f}%{{opacity:0;transform:scale(3.2)}}100%{{opacity:0;transform:scale(3.2)}}}}",
+        f".hf{{fill:{WHITE};opacity:0;transform-box:fill-box;transform-origin:center;animation:hf {total_s:.2f}s linear infinite}}",
+        f".hr{{fill:none;stroke:{MINT};stroke-width:1.5;opacity:0;transform-box:fill-box;transform-origin:center;animation:hr {total_s:.2f}s linear infinite}}",
+    ]
+    out = []
+    # base layer: dim layered tones for every cell
+    for (c, r), (n, d) in sorted(cells.items()):
+        x, y = px(c, r)
+        tone = EMPTY_TONES[sum(map(ord, d)) % len(EMPTY_TONES)]
+        out.append(f'<rect x="{x}" y="{y}" width="{CELL}" height="{CELL}" rx="3" fill="{tone}"><title>{n} on {d}</title></rect>')
+        out.append(f'<rect x="{x + 3}" y="{y + 3}" width="{CELL - 6}" height="{CELL - 6}" rx="1.5" fill="{GREEN}" fill-opacity=".06"/>')
+    # food: real contribution cells (full size) and bonus pellets (small); each vanishes when eaten, reappears on loop
+    for i, cell in enumerate(sorted(foods)):
+        x, y = px(*cell)
+        step = eaten.get(cell)
+        if step is None:
+            continue
+        p = pct(step)
+        css.append(f"@keyframes e{i}{{0%,{p:.3f}%{{opacity:1}}{min(p + 0.01, 100):.3f}%,100%{{opacity:0}}}}")
+        anim = f'style="animation:e{i} {total_s:.2f}s linear infinite"'
+        if cell in real:
+            n = cells[cell][0]
+            out.append(
+                f'<g {anim}><rect x="{x}" y="{y}" width="{CELL}" height="{CELL}" rx="3" fill="{LEVELS[level(n, peak)]}"/>'
+                f'<rect x="{x + 3}" y="{y + 3}" width="{CELL - 6}" height="{CELL - 6}" rx="1.5" fill="{MINT}" fill-opacity=".35"/></g>'
+            )
+        else:
+            out.append(f'<rect {anim} x="{x + 3}" y="{y + 3}" width="{CELL - 6}" height="{CELL - 6}" rx="1.5" fill="{MINT}" fill-opacity=".75"/>')
+        delay = step * SNAKE_DT
+        out.append(f'<rect class="hf" x="{x}" y="{y}" width="{CELL}" height="{CELL}" rx="3" style="animation-delay:{delay:.2f}s"/>')
+        out.append(f'<circle class="hr" cx="{x + CELL / 2}" cy="{y + CELL / 2}" r="{CELL / 2}" style="animation-delay:{delay:.2f}s"/>')
+    # snake: one rect per segment, same keyframes, staggered start; clipped to the grid so it enters/leaves cleanly
+    gw, gh = len(weeks) * (CELL + GAP) - GAP, 7 * (CELL + GAP) - GAP
+    segs = []
+    for i in reversed(range(SNAKE_LEN)):
+        t = i / max(SNAKE_LEN - 1, 1)
+        inset = 0 if i == 0 else 1
+        fill = "#e7ffed" if i == 0 else (GREEN if t < 0.5 else "#2a9b5c" if t < 0.8 else "#1f7447")
+        segs.append(
+            f'<rect x="{inset}" y="{inset}" width="{CELL - 2 * inset}" height="{CELL - 2 * inset}" rx="3" fill="{fill}" '
+            f'style="animation:snake {total_s:.2f}s linear {i * SNAKE_DT:.2f}s infinite backwards;transform:translate({px(*path[0])[0]}px,{px(*path[0])[1]}px)"/>'
+        )
+    out.append(f'<clipPath id="gridclip"><rect x="{gx}" y="{top}" width="{gw}" height="{gh}"/></clipPath><g clip-path="url(#gridclip)">{"".join(segs)}</g>')
+    return "".join(out), "".join(css)
+
+
 def render(data: dict) -> str:
     cal = data["calendar"]
     weeks = cal["weeks"]
@@ -146,45 +259,21 @@ def render(data: dict) -> str:
 
     # contribution heatmap with a sweeping ship
     top, gx = 222, PAD
-    out.append(text("SPACE COMMITS / DEFEND THE REPO", PAD, 186, MUTED, 10, ls=2.4))
+    out.append(text("SNAKE / EAT THE COMMITS", PAD, 186, MUTED, 10, ls=2.4))
     out.append(text(f"HIGH SCORE {total:,}", W - PAD, 186, WHITE, 10, "end", 1.4, True))
+    # month labels
     last_m = None
     for wi, wk in enumerate(weeks):
-        x = gx + wi * (CELL + GAP)
         days = wk["contributionDays"]
         m = date.fromisoformat(days[0]["date"]).month if days else None
         if m is not None and m != last_m:
             if wi < len(weeks) - 2:
-                out.append(text(date(2000, m, 1).strftime("%b").upper(), x, 210, MUTED, 9, ls=1.2))
+                out.append(text(date(2000, m, 1).strftime("%b").upper(), gx + wi * (CELL + GAP), 210, MUTED, 9, ls=1.2))
             last_m = m
-        # when the ship passes this column (one-way sweep, looping every SWEEP_SECONDS)
-        delay = SWEEP_SECONDS * wi / max(len(weeks) - 1, 1)
-        for d in days:
-            n = d["contributionCount"]
-            lv = level(n, peak)
-            y = top + d["weekday"] * (CELL + GAP)
-            if lv == 0:
-                # empty cells: stable dim-green tones (seeded by date) so the field reads as layered, not flat
-                tone = EMPTY_TONES[sum(map(ord, d["date"])) % len(EMPTY_TONES)]
-                out.append(f'<rect x="{x}" y="{y}" width="{CELL}" height="{CELL}" rx="3" fill="{tone}"><title>0 on {d["date"]}</title></rect>')
-                out.append(f'<rect x="{x + 3}" y="{y + 3}" width="{CELL - 6}" height="{CELL - 6}" rx="1.5" fill="{GREEN}" fill-opacity=".06"/>')
-            else:
-                out.append(f'<rect x="{x}" y="{y}" width="{CELL}" height="{CELL}" rx="3" fill="{LEVELS[lv]}"><title>{n} on {d["date"]}</title></rect>')
-                out.append(f'<rect x="{x + 3}" y="{y + 3}" width="{CELL - 6}" height="{CELL - 6}" rx="1.5" fill="{MINT}" fill-opacity=".35"/>')
-                # laser impact: white flash, then two expanding shock rings
-                cx, cy = x + CELL / 2, y + CELL / 2
-                out.append(f'<rect class="hf" x="{x}" y="{y}" width="{CELL}" height="{CELL}" rx="3" style="animation-delay:{delay:.2f}s"/>')
-                out.append(f'<circle class="hr" cx="{cx}" cy="{cy}" r="{CELL / 2}" style="animation-delay:{delay:.2f}s"/>')
-                out.append(f'<circle class="hr" cx="{cx}" cy="{cy}" r="{CELL / 2}" style="animation-delay:{delay + 0.25:.2f}s"/>')
     grid_w = len(weeks) * (CELL + GAP)
     grid_bottom = top + 7 * (CELL + GAP)
-    sweep = grid_w - CELL - GAP
-    out.append(
-        f'<g transform="translate({gx + CELL / 2} {grid_bottom + 6})"><g class="ship">'
-        f'<rect class="beam" x="-1.5" y="{top - grid_bottom - 6}" width="3" height="{grid_bottom - top + 6}" fill="url(#beam)"/>'
-        f'<circle cx="0" cy="-2" r="5" fill="{GREEN}" fill-opacity=".35"/>'
-        f'<polygon points="0,0 5,10 13,13 13,19 -13,19 -13,13 -5,10" fill="{GREEN}"/></g></g>'
-    )
+    game_svg, game_css = snake_game(weeks, peak, gx, top)
+    out.append(game_svg)
     ly = grid_bottom + 48
     lx = W - PAD - (5 * (CELL + GAP)) - 60
     out.append(text("LESS", lx, ly + 10, MUTED, 9, "end", 1.2))
@@ -211,16 +300,7 @@ def render(data: dict) -> str:
     foot = 548
     out.append(f'<line x1="{PAD}" y1="{foot}" x2="{W - PAD}" y2="{foot}" stroke="{LINE}"/>')
     out.append(text(f"LIVE FROM GITHUB / AUTO-REFRESHED DAILY / LAST UPDATE {datetime.now(timezone.utc):%Y-%m-%d}", PAD, foot + 26, MUTED, 9, ls=1.4))
-    s = f"{SWEEP_SECONDS}s"
-    css = (
-        f"@keyframes sweep{{0%{{transform:translateX(0);opacity:0}}2%{{opacity:1}}98%{{opacity:1}}100%{{transform:translateX({sweep}px);opacity:0}}}}"
-        f".ship{{animation:sweep {s} linear infinite}}"
-        "@keyframes pulse{from{opacity:.5}to{opacity:1}}.beam{animation:pulse .45s ease-in-out infinite alternate}"
-        "@keyframes hf{0%{opacity:.95;transform:scale(1.7)}4%{opacity:0;transform:scale(1)}100%{opacity:0;transform:scale(1)}}"
-        f".hf{{fill:{WHITE};opacity:0;transform-box:fill-box;transform-origin:center;animation:hf {s} linear infinite}}"
-        "@keyframes hr{0%{opacity:.9;transform:scale(.6)}6%{opacity:0;transform:scale(3.2)}100%{opacity:0;transform:scale(3.2)}}"
-        f".hr{{fill:none;stroke:{MINT};stroke-width:1.5;opacity:0;transform-box:fill-box;transform-origin:center;animation:hr {s} linear infinite}}"
-    )
+    css = game_css
     return frame(584, "".join(out), f"Live numbers: {total} contributions, {current} day streak, {data['prs']} pull requests", css)
 
 
